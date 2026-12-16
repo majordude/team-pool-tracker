@@ -1,5 +1,5 @@
 'use strict';
-var E=window.Engine,Practice=window.Practice,KEY='tpt.v1',VERSION='0.20 trial',BUILD='Dec 16, 2026',REQV='v32',CREDIT_AI='Claude Sonnet 5.5';
+var E=window.Engine,Practice=window.Practice,KEY='tpt.v1',VERSION='0.21 trial',BUILD='Dec 16, 2026',REQV='v33',CREDIT_AI='Claude Sonnet 5.5';
 var EB='<svg width="36" height="36" viewBox="0 0 30 30" role="img" aria-label="8 ball"><circle cx="15" cy="15" r="14" fill="#2C2C2A" stroke="#fff" stroke-width="1"/><circle cx="15" cy="12" r="7" fill="#fff"/><text x="15" y="16" text-anchor="middle" font-size="11" font-weight="bold" fill="#2C2C2A">8</text></svg>';
 function now(){return window.__now?window.__now():Date.now();}
 function uid(){return Math.random().toString(36).slice(2,9)+now().toString(36).slice(-3);}
