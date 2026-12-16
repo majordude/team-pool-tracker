@@ -1,5 +1,5 @@
 'use strict';
-var E=window.Engine,KEY='tpt.v1',VERSION='0.18 trial',BUILD='Oct 28, 2026',REQV='v30',CREDIT_AI='Claude Sonnet 5.5';
+var E=window.Engine,Practice=window.Practice,KEY='tpt.v1',VERSION='0.19 trial',BUILD='Dec 16, 2026',REQV='v31',CREDIT_AI='Claude Sonnet 5.5';
 var EB='<svg width="36" height="36" viewBox="0 0 30 30" role="img" aria-label="8 ball"><circle cx="15" cy="15" r="14" fill="#2C2C2A" stroke="#fff" stroke-width="1"/><circle cx="15" cy="12" r="7" fill="#fff"/><text x="15" y="16" text-anchor="middle" font-size="11" font-weight="bold" fill="#2C2C2A">8</text></svg>';
 function now(){return window.__now?window.__now():Date.now();}
 function uid(){return Math.random().toString(36).slice(2,9)+now().toString(36).slice(-3);}
@@ -73,11 +73,58 @@ var views={};
 views.home=function(){
   var m=cur(),a=m&&m.status!=='complete'&&m.status!=='cancelled';
   return hdr('Team Pool Tracker v'+VERSION.split(' ')[0])+'<div class="bd">'+(V.upd?'<div class="box info"><b>A newer version is ready.</b><div style="height:8px"></div><button class="bt pr" style="margin:0" data-act="doupdate">Update now</button></div>':'')+'<p class="s">'+(S.team?esc(S.team):'Set your team name in Settings')+(S.players.length?'':' &middot; Then add your players')+'</p>'+
-  (a?btn('Continue match','resume','pr'):'')+btn('Start match','newmatch',a?'':'pr')+
+  (a?btn('Continue match','resume','pr'):'')+btn('Start match','newmatch',a?'':'pr')+btn('Practice (open play)','go','am',' data-v="practice"')+
   btn('Players','go','bl',' data-v="players"')+btn('Past matches','go','am',' data-v="past"')+btn('Team stats (manager)','go','pu',' data-v="stats"')+btn('Help: how to use this app','go','am',' data-v="help"')+btn('Settings','go','',' data-v="settings"')+
   '<div class="foot" style="font-size:13px;color:#777">Team Pool Tracker<br>Version '+VERSION+' &middot; built '+BUILD+'<br>Requirements '+REQV+'</div></div>';
 };
 function inactRows(){var o=S.players.filter(function(p){return p.off;});if(!o.length)return '';return '<h2>Inactive</h2><p class="s">Not shown when you pick who is here. Past results keep their names.</p>'+o.map(function(p){return '<div class="rw" style="flex-wrap:wrap;padding:8px 0"><span style="font-size:19px;color:#777">'+esc(p.name)+'</span><button class="bt sm" style="width:auto" data-act="reactivate" data-id="'+p.id+'">Bring back</button></div>';}).join('');}
+
+function ballHtml(n,sz){
+  sz=sz||26;var id='g'+sz;
+  return '<svg class="ball" width="'+sz+'" height="'+sz+'" viewBox="0 0 30 30" role="img" aria-label="Ball '+n+'"><defs><radialGradient id="'+id+'" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#E5483F"/><stop offset="1" stop-color="#9E1212"/></radialGradient></defs><circle cx="15" cy="15" r="14" fill="url(#'+id+')"/><circle cx="15" cy="15" r="9" fill="#fff"/><text x="15" y="19.5" text-anchor="middle" font-size="'+(n>9?12:14)+'" font-weight="700" font-family="Arial,sans-serif" fill="#111">'+n+'</text></svg>';
+}
+function pnm(P,id,sz){return '<span style="display:inline-flex;align-items:center;gap:6px">'+ballHtml(P.nums[id],sz||26)+'<span>'+esc(pname(id))+'</span></span>';}
+function pcard(P,ti){
+  var t=P.tables[ti],title=ti===0?'Table with ball return':'Fixed-pocket table';
+  if(!t)return '<div class="gm"><div class="t"><span>'+title+'</span></div><p class="s" style="margin:0">'+(P.waiting.length>=4?'Free. Four people are waiting.':'Free. It needs 4 people.')+'</p>'+(P.waiting.length>=4?'<div style="height:8px"></div>'+btn('Start a game here','pstart','pr'):'')+'</div>';
+  var tm=t.teams.map(function(x,i){return '<div style="margin:4px 0"><b>Team '+(i+1)+'</b><div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px">'+x.map(function(id){return pnm(P,id);}).join('')+'</div></div>';});
+  return '<div class="gm"><div class="t"><span>'+title+'</span></div>'+tm[0]+'<div style="text-align:center;color:#777;margin:2px 0">vs</div>'+tm[1]+'<div class="row2" style="margin-top:10px"><button class="bt sm pr" data-act="pwin" data-t="'+ti+'" data-w="0">Team 1 won</button><button class="bt sm pr" data-act="pwin" data-t="'+ti+'" data-w="1">Team 2 won</button></div></div>';
+}
+function pickPerson(title,ids,extra){
+  var rows=ids.map(function(id){return '<button class="bt" data-act="uipick" data-v="'+id+'">'+esc(pname(id))+'</button>';}).join('');
+  return ui('<h2 style="margin-top:4px">'+esc(title)+'</h2>'+(rows||'<p class="s">No one to pick.</p>')+(extra?'<button class="bt bl" data-act="uipick" data-v="__new">'+esc(extra)+'</button>':'')+'<button class="bt" data-act="uino">Cancel</button>').then(function(v){return v===null||v===true?null:v;});
+}
+function pstate(P){return {tables:P.tables,waiting:P.waiting,nums:P.nums};}
+function pset(P,st){P.tables=st.tables;P.waiting=st.waiting;P.nums=st.nums;}
+function psnap(){var P=S.practice;if(!P)return;V.pundo=V.pundo||[];V.pundo.push(JSON.stringify(P));if(V.pundo.length>15)V.pundo.shift();}
+views.practice=function(){
+  var P=S.practice,av=S.avoid||[];
+  if(!P||!P.on){
+    var here=S.pdraft||{},n=0;
+    var rows=activeP().map(function(p){var on=!!here[p.id];if(on)n++;return '<div class="rw" data-act="ptoggle" data-id="'+p.id+'" role="checkbox" aria-checked="'+on+'"><span>'+esc(p.name)+(p.sub?' <span class="tg lt">Sub</span>':'')+'</span><span class="ck'+(on?' on':'')+'">'+(on?'&#10003;':'')+'</span></div>';}).join('');
+    return hdr('Practice','home')+'<div class="bd"><p class="s">Check who is here. The app draws a ball for each person, puts the highest numbers on the ball-return table, and makes the teams.</p><div class="row2"><button class="bt sm" data-act="pall">Select all</button><button class="bt sm" data-act="pnone">Clear</button></div><div style="height:6px"></div>'+(rows||'<p class="s">Add your players first, on the Players screen, or type names below.</p>')+
+    '<label>Someone not on the list? Type a name</label><input type="text" id="pnew" placeholder="Name, or several separated by commas"><div style="height:8px"></div><button class="bt sm" data-act="paddnew">Add to roster and mark here</button><div style="height:12px"></div>'+
+    '<button class="bt sm am" data-act="go" data-v="practiceavoid">Won\'t pair list ('+av.length+')</button><div style="height:8px"></div>'+btn(n+' here &middot; Draw the balls','pdraw','pr')+'</div>';
+  }
+  if(!P.revealed){
+    var order=Object.keys(P.nums).sort(function(a,b){return P.nums[b]-P.nums[a];});
+    var balls=order.map(function(id,i){return '<div class="ballpop" style="animation-delay:'+(i*0.18)+'s;display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid #ddd"><span>'+ballHtml(P.nums[id],44)+'</span><span style="font-size:21px">'+esc(pname(id))+'</span></div>';}).join('');
+    return hdr('The draw','home')+'<div class="bd"><p class="s">Highest number first. The highest four play on the ball-return table.</p>'+balls+'<div style="height:14px"></div>'+btn('Show the tables','preveal','pr')+'</div>';
+  }
+  var warn=Practice.partnerViolations(pstate(P),av).length?'<div class="box warn">A pair on the won\'t pair list is on the same team. Use Swap people to fix it.</div>':'';
+  var wl=P.waiting.map(function(id,i){return '<div class="rw"><span>'+(i<2?'<span class="tg">Next up</span> ':'')+pnm(P,id)+'</span></div>';}).join('');
+  var last=P.note?'<div class="box info">'+P.note+'</div>':'';
+  return hdr('Practice','home')+'<div class="bd"><p class="s">'+Object.keys(P.nums).length+' here &middot; '+P.games+' game'+(P.games===1?'':'s')+' played</p>'+warn+last+pcard(P,0)+pcard(P,1)+
+  '<h2>Waiting ('+P.waiting.length+')</h2>'+(wl||'<p class="s">No one is waiting.</p>')+'<div style="height:10px"></div>'+
+  '<div class="row2"><button class="bt sm" data-act="padd">Someone arrived</button><button class="bt sm" data-act="pleave">Someone left</button></div><div style="height:8px"></div><div class="row2"><button class="bt sm" data-act="pswap">Swap people</button><button class="bt sm" data-act="pundo">Undo</button></div><div style="height:8px"></div>'+
+  '<button class="bt sm am" data-act="go" data-v="practiceavoid">Won\'t pair list ('+av.length+')</button><div style="height:8px"></div><button class="bt sm los" data-act="pend">End practice</button></div>';
+};
+views.practiceavoid=function(){
+  var av=S.avoid||[],opts=activeP().map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+'</option>';}).join('');
+  var rows=av.map(function(p,i){return '<div class="rw" style="padding:8px 0"><span>'+esc(pname(p[0]))+' + '+esc(pname(p[1]))+'</span><button class="bt sm los" style="width:auto" data-act="pavrm" data-i="'+i+'">Remove</button></div>';}).join('');
+  return hdr('Won\'t pair list','practice')+'<div class="bd"><p class="s">Two people who do not want to be partners. The app keeps them off the same team. They can still play against each other.</p>'+(rows||'<p class="s">No pairs yet.</p>')+
+  '<h2>Add a pair</h2><label>First person</label><select id="av1">'+opts+'</select><label>Second person</label><select id="av2">'+opts+'</select><div style="height:10px"></div>'+btn('Add pair','pavadd','pr')+'</div>';
+};
 views.players=function(){
   var rows=activeP().map(function(p){return '<div class="rw" style="flex-wrap:wrap;padding:8px 0"><span style="font-size:19px">'+esc(p.name)+(p.sub?' <span class="tg lt">Sub</span>':'')+'</span><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="bt sm" style="width:auto" data-act="togglesub" data-id="'+p.id+'">'+(p.sub?'Make regular':'Mark as sub')+'</button><button class="bt sm" style="width:auto" data-act="rename" data-id="'+p.id+'">Rename</button><button class="bt sm" style="width:auto" data-act="deactivate" data-id="'+p.id+'">Make inactive</button><button class="bt sm los" style="width:auto" data-act="rmplayer" data-id="'+p.id+'">Remove</button></span></div>';}).join('');
   var d=V.draft&&V.draft.names?V.draft.names:null;
@@ -205,6 +252,7 @@ views.help=function(){
   sec('Schedule',['The number in front of each name is that player\'s number for this match. Tap Print blank score sheet for a paper copy to write results on if a phone dies. Games 1 and 2 show their starting tables; later games take the next free table. Tap a name to swap that person. Tap Lock to keep two people together for this match. To release a pair, tap Unlock in the Locked pairs box; it is also on the Waiting games screen during the match. Reshuffle makes a new set. Undo takes back the last change. When it looks right, tap Start match.'])+
   sec('During the match',['1. The Scorekeeper screen shows what is on each table. When a game ends, tap Win or Loss for that table.','2. The next game starts by itself. Next up shows who is coming.','3. Tapped the wrong one? Tap Undo right away.','4. The pace line says On pace, Ahead, or Running behind. If it says behind, tap Choose which to drop. Tap the games you want to remove, so you decide who sits out. Check the counts at the bottom, then tap Drop selected games. You can also open Waiting games and drops at any time. Dropped games are listed on the result and the printed record.','5. Someone arrives late? Tap Add player now and pick the name, or type a new name at the bottom. The app gives them a fair share of the games still waiting, so the later they come the fewer they get. To bump someone yourself, tap Swap players in waiting games, then tap a name to swap it. People who came on time keep their planned games.','6. Table is free but nobody can start? Tap Choose another game.'])+
   sec('After the match',['The result screen appears after the last game. Tap Send results to the Manager to share the results file. Tap Print or save PDF to print the record. Tap Send to players to text the score. To end early, tap Finish match on the Scorekeeper screen.'])+
+  sec('Practice page (open play)',['Use this when the team just plays for fun. Home, Practice.','1. Check off who is here. Type a name for anyone not on the list.','2. Tap Draw the balls. Each person gets a random numbered ball. The highest four numbers play on the ball-return table, the next four on the fixed-pocket table. The two highest on a table are one team, the next two are the other team.','3. Everyone else waits, shown in order. The lowest number is last in line.','4. When a game ends, tap which team won. Winners stay. Losers go to the back of the line and the next two come up. If only one person is waiting, the losing pair draw balls and the lower number sits out.','Someone arrived: they draw a ball and join the back of the line. Someone left: the next person in line takes the spot. Swap people changes any two. Undo steps back.','Won\'t pair list: add two people who do not want to be partners. The app keeps them off the same team. They can still play against each other.','Practice is not counted in team stats.'])+
   sec('Practice matches',['Want to try the app without counting it? On the setup screen tap Practice before you continue. Run the match as usual.','When you are done: Home, Past matches. Scroll to Practice matches (not counted) and tap Delete all practice matches, then confirm.','Forgot to tap Practice? Open the match from Past matches, scroll to the bottom, tap Delete this match, and confirm.','If you set a Manager PIN, delete asks for it first. Each phone has its own PIN.'])+
   sec('Stats and past matches',['Past matches shows the record. Team stats opens with the Manager PIN. Forgot the PIN? Type the recovery code instead and choose a new PIN. To remove any match, see Practice matches above.'])+
   sec('When a player leaves or a name is wrong',['Open Players. Tap Remove next to the name to delete the player for good. Old match records keep the name. Tap Make inactive instead if the person might come back.','Inactive players do not show when you pick who is here. They are listed at the bottom of Players. Tap Bring back if they return.','Spelled a name wrong but they already played? Tap Rename instead. History follows the new spelling.'])+
@@ -285,6 +333,7 @@ var FEATURES=[
  ['Stats',['Team stats behind the Manager PIN','Wins and losses, win percentage after enough games, and best partner','Home versus away results']],
  ['Safety and privacy',['Works without internet after the first visit','Everything stays on your phone; no account','Manager PIN with a recovery code','Backup file export and import','Not listed in search engines']],
  ['Updates and help',['Version and build date shown on Home and in Settings','Update now button and Update app button keep your data','Repair page teampooltracker.com/update.html for a phone stuck on an old copy','This Help screen','A feature sheet page you can text to anyone']],
+ ['Practice page',['Open play draw: check who is here and the app gives everyone a numbered ball','Highest numbers go to the ball-return table, next to the fixed-pocket table, with teams made from the numbers','Waiting list replaces the blackboard; winners stay, losers go to the back','Won\'t pair list, late arrivals, people leaving, swap and undo']],
  ['Coming later',['Tournaments that group many matches','Results split by opponent team','Spreadsheet (CSV) export and a change log','Manager invite and scorekeeper links','A wall display for the match']]
 ];
 var PITCH=['Everyone gets a fair turn. Pairings are built from whoever shows up, from 4 players to 15 or more.','Late arrivals are no problem. Add someone mid-match and the app slots them into the waiting games.','You stay in charge. Swap, lock, unlock, or drop games when time runs short.','Keeps up with the clock. A pace line says On pace, Ahead, or Running behind.','Scoring is two taps. Win or Loss, and the next game starts by itself.','Free, works offline, no account, and your data stays on your phone.'];
@@ -449,6 +498,54 @@ async function act(a,d,el){
       snap();dropGames(m,picks);V.dropSel={};
       if(!queued(m).length&&!playing(m).length){finishNow(m);break;}
       fillTables(m);save();go('play');break;}
+    case 'uipick':closeUi(d.v);break;
+    case 'ptoggle':{S.pdraft=S.pdraft||{};if(S.pdraft[d.id])delete S.pdraft[d.id];else S.pdraft[d.id]=1;save();render();break;}
+    case 'pall':{S.pdraft={};activeP().forEach(function(p){S.pdraft[p.id]=1;});save();render();break;}
+    case 'pnone':{S.pdraft={};save();render();break;}
+    case 'paddnew':{var pb=document.getElementById('pnew'),pr=await addNames(parseNames(pb?pb.value:''));S.pdraft=S.pdraft||{};pr.ids.forEach(function(id){S.pdraft[id]=1;});save();render();break;}
+    case 'pdraw':{
+      var pids=activeP().filter(function(p){return (S.pdraft||{})[p.id];}).map(function(p){return p.id;});
+      if(pids.length<4){await uiAlert('You need at least 4 people for a doubles game.');break;}
+      var r0=Practice.start(pids,S.avoid||[],Math.random,2);
+      S.practice={on:true,started:now(),date:today(),nums:r0.nums,tables:r0.tables,waiting:r0.waiting,games:0,revealed:false,note:r0.violations?'Could not keep every won\'t-pair couple apart. Use Swap people.':''};
+      V.pundo=[];save();render();break;}
+    case 'preveal':{S.practice.revealed=true;save();render();break;}
+    case 'pwin':{
+      var P1=S.practice,res=Practice.resolve(pstate(P1),+d.t,+d.w,S.avoid||[]);psnap();pset(P1,res.state);P1.games++;
+      var wn=res.winners.map(pname).join(' + '),ln=res.losers.map(pname).join(' + '),tl=(+d.t===0?'Ball-return table':'Fixed-pocket table'),nt='';
+      if(res.draw){var dd=res.draw;nt=esc(wn)+' stay on the '+tl.toLowerCase()+'. '+esc(pname(dd.single))+' was waiting alone, so '+esc(ln)+' drew balls: '+esc(pname(res.losers[0]))+' '+dd.nums[res.losers[0]]+', '+esc(pname(res.losers[1]))+' '+dd.nums[res.losers[1]]+'. '+esc(pname(dd.sits))+' sits out. '+esc(pname(dd.plays))+' plays with '+esc(pname(dd.single))+'.'+(dd.swapped?' (Swapped to respect the won\'t pair list.)':'');}
+      else if(res.note==='rematch')nt='No one is waiting, so the same four play again on the '+tl.toLowerCase()+'.';
+      else nt=esc(wn)+' stay on the '+tl.toLowerCase()+'. '+esc(res.state.tables[+d.t].teams[1].map(pname).join(' + '))+' come up. '+esc(ln)+' go to the back of the line.';
+      P1.note=nt;
+      // other free table?
+      var ff=Practice.fillFree(pstate(P1),S.avoid||[]);if(ff.filled){pset(P1,ff.state);}
+      save();render();break;}
+    case 'pstart':{var P2=S.practice;psnap();var f2=Practice.fillFree(pstate(P2),S.avoid||[]);pset(P2,f2.state);P2.note='';save();render();break;}
+    case 'padd':{
+      var P3=S.practice,absent=activeP().filter(function(p){return !(p.id in P3.nums);}).map(function(p){return p.id;});
+      var pk=await pickPerson('Who arrived?',absent,'Someone new');if(!pk)break;
+      var nid=pk;if(pk==='__new'){var nn=await uiPrompt('New name','',{ok:'Add'});if(!nn||!nn.trim())break;var ar=await addNames(parseNames(nn));nid=ar.ids[0];if(nid in P3.nums)break;}
+      psnap();var used={};Object.keys(P3.nums).forEach(function(k){used[P3.nums[k]]=1;});var free=[];for(var q=1;q<=Math.max(16,Object.keys(P3.nums).length+1);q++)if(!used[q])free.push(q);
+      var num=free[Math.floor(Math.random()*free.length)]||1;
+      var lr=Practice.addLate(pstate(P3),nid,num,S.avoid||[]);pset(P3,lr.state);P3.note=esc(pname(nid))+' drew ball '+num+' and is at the back of the line.'+(lr.filled?' A free table started.':'');save();render();break;}
+    case 'pleave':{
+      var P4=S.practice,all=Object.keys(P4.nums).filter(function(id){return Practice.where(pstate(P4),id);});
+      var lv=await pickPerson('Who left?',all);if(!lv)break;
+      psnap();var lres=Practice.leave(pstate(P4),lv);
+      if(!lres.ok){V.pundo.pop();await uiAlert('No one is waiting to take '+pname(lv)+'\'s place. Use Swap people, or finish the game first.');break;}
+      pset(P4,lres.state);delete P4.nums[lv];P4.note=esc(pname(lv))+' left.'+(lres.replacedBy?' '+esc(pname(lres.replacedBy))+' took the spot.':'');save();render();break;}
+    case 'pswap':{
+      var P5=S.practice,all2=Object.keys(P5.nums).filter(function(id){return Practice.where(pstate(P5),id);});
+      var s1=await pickPerson('Swap this person',all2);if(!s1)break;
+      var s2=await pickPerson('with',all2.filter(function(i){return i!==s1;}));if(!s2)break;
+      psnap();pset(P5,Practice.swap(pstate(P5),s1,s2));P5.note=esc(pname(s1))+' and '+esc(pname(s2))+' swapped places.';save();render();break;}
+    case 'pundo':{if(!V.pundo||!V.pundo.length){await uiAlert('Nothing to undo.');break;}S.practice=JSON.parse(V.pundo.pop());save();render();break;}
+    case 'pend':{if(await uiConfirm('End practice? The balls and the waiting list are cleared.','End practice',true)){S.practice=null;S.pdraft={};V.pundo=[];save();goNow('home');}break;}
+    case 'pavadd':{var a1=document.getElementById('av1').value,a2=document.getElementById('av2').value;
+      if(!a1||!a2||a1===a2){await uiAlert('Pick two different people.');break;}
+      S.avoid=S.avoid||[];if(Practice.isAvoid(S.avoid,a1,a2)){await uiAlert('That pair is already on the list.');break;}
+      S.avoid.push([a1,a2]);save();render();break;}
+    case 'pavrm':{S.avoid.splice(+d.i,1);save();render();break;}
     case 'latepick':go('late');break;
     case 'sharefeatures':{var url=location.origin+'/features.html',msg='Team Pool Tracker builds fair doubles schedules and scores team pool matches. Free, no account, works offline. See what it does: '+url;
       if(navigator.share)navigator.share({text:msg}).catch(function(){});else{try{await navigator.clipboard.writeText(msg);await uiAlert('Copied. Paste it into a text message.');}catch(e){await uiAlert(msg);}}break;}
